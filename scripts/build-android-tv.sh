@@ -7,8 +7,10 @@
 # tv/android/app/src/main/jniLibs/.
 #
 # Usage:
-#   ./scripts/build-android-tv.sh [--api22] [--skip-core] [--test] [--release-dir DIR] [--version VER] [debug|release]
+#   ./scripts/build-android-tv.sh [--api21|--api22] [--skip-core] [--test] [--release-dir DIR] [--version VER] [debug|release]
 #
+#   --api21        build an isolated Android 5.0+ package (.api21), API21 native
+#                  libraries and build/api21 output; never overwrites API22 output
 #   --api22        build the Android 5.1 (API 22) APKs instead: package
 #                  dev.margbug.mydouyin.tv.legacy, its own Go core built for
 #                  API 22, output under tv/android/app/build/api22, released
@@ -35,8 +37,10 @@ RUN_TESTS=0
 RELEASE_DIR=""
 VERSION=""
 API22=0
+API21=0
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+	--api21) API21=1; shift ;;
 	--api22) API22=1; shift ;;
 	--skip-core) SKIP_CORE=1; shift ;;
 	--test) RUN_TESTS=1; shift ;;
@@ -61,6 +65,10 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
+if [[ $API21 -eq 1 && $API22 -eq 1 ]]; then
+	echo "--api21 and --api22 are mutually exclusive" >&2
+	exit 2
+fi
 if [[ -n $VERSION ]]; then
 	[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid --version: $VERSION" >&2; exit 2; }
 fi
@@ -85,25 +93,29 @@ elif [[ ! -f "$ROOT/mobile-version.txt" ]]; then
 fi
 app_build="$APP/app/build"
 asset_prefix=mydouyin-tv
-if [[ $API22 -eq 1 ]]; then
-	gradle+=(-Papi22=true)
-	app_build="$APP/app/build/api22"
-	core_libs="$APP/app/build/api22-jni"
-	asset_prefix=mydouyin-tv-api22
+COMPAT_API=0
+[[ $API22 -eq 1 ]] && COMPAT_API=22
+[[ $API21 -eq 1 ]] && COMPAT_API=21
+if [[ $COMPAT_API -ne 0 ]]; then
+	gradle+=(-Papi${COMPAT_API}=true)
+	app_build="$APP/app/build/api$COMPAT_API"
+	core_libs="$APP/app/build/api$COMPAT_API-jni"
+	asset_prefix=mydouyin-tv-api$COMPAT_API
 fi
 
 if [[ $SKIP_CORE -eq 0 ]]; then
 	echo "==> Go core (scripts/build-android-tv-core.sh)"
-	if [[ $API22 -eq 1 ]]; then
-		ANDROID_API=22 "$ROOT/scripts/build-android-tv-core.sh" --no-copy --out "$core_libs"
+	if [[ $COMPAT_API -ne 0 ]]; then
+		ANDROID_API=$COMPAT_API "$ROOT/scripts/build-android-tv-core.sh" --no-copy --out "$core_libs"
 	else
 		"$ROOT/scripts/build-android-tv-core.sh"
 	fi
 	echo "==> sound decoders (scripts/build-android-tv-audio.sh)"
-	if [[ $API22 -eq 1 ]]; then
-		ANDROID_API=22 "$ROOT/scripts/build-android-tv-audio.sh" --no-copy
+	if [[ $COMPAT_API -ne 0 ]]; then
+		audio_libs="$ROOT/build.noindex/android-tv-audio-api$COMPAT_API"
+		ANDROID_API=$COMPAT_API "$ROOT/scripts/build-android-tv-audio.sh" --no-copy --out "$audio_libs"
 		for abi in arm64-v8a armeabi-v7a x86_64; do
-			cp "$ROOT/build.noindex/android-tv-audio/$abi/libmydouyin_audio.so" "$core_libs/$abi/"
+			cp "$audio_libs/$abi/libmydouyin_audio.so" "$core_libs/$abi/"
 		done
 	else
 		"$ROOT/scripts/build-android-tv-audio.sh"

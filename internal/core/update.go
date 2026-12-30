@@ -230,6 +230,12 @@ func fetchMobileManifest(ctx context.Context) (sums map[string]string, notes str
 
 // checkUpdate is GET /api/v1/update?abis=arm64-v8a,armeabi-v7a.
 func (c *Core) checkUpdate(r *http.Request) (any, error) {
+	// The locally signed API21 build has no compatible official update channel.
+	// Never offer API23+ APKs (or another package/signature) to these devices.
+	if strings.HasSuffix(c.cfg.AppVersion, "-api21") {
+		current, _, _ := strings.Cut(c.cfg.AppVersion, "-")
+		return TVUpdate{Current: current, Latest: current, Notes: "API 21 本地兼容版，请手动安装同签名的兼容版更新"}, nil
+	}
 	_ = updateProxy.Set(c.env.settings.Get().ProxyURL)
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()

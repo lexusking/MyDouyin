@@ -124,11 +124,24 @@ internal class SpiderConnection(private val context: Context) : ServiceConnectio
                 }
             }
             val fd = client.fileDescriptor
-            val timeout = StructTimeval.fromMillis(LocalSpider.LIMIT_MS + 2_000)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
-            Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
-            FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
-            val result = FileInputStream(fd).bufferedReader().readLine()
+            // SO_*TIMEO helpers only became public in API 29. On older Android,
+            // shutdown (not close/reuse) the socket to unblock either read or write.
+            val watchdog = java.util.Timer("spider-socket-timeout", true)
+            if (Build.VERSION.SDK_INT >= 29) {
+                val timeout = StructTimeval.fromMillis(LocalSpider.LIMIT_MS + 2_000)
+                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_RCVTIMEO, timeout)
+                Os.setsockoptTimeval(fd, OsConstants.SOL_SOCKET, OsConstants.SO_SNDTIMEO, timeout)
+            } else {
+                watchdog.schedule(object : java.util.TimerTask() {
+                    override fun run() { runCatching { Os.shutdown(fd, OsConstants.SHUT_RDWR) } }
+                }, LocalSpider.LIMIT_MS + 2_000)
+            }
+            val result = try {
+                FileOutputStream(fd).write((CoreJson.encodeToString(BridgeRequest.serializer(), request) + "\n").toByteArray())
+                FileInputStream(fd).bufferedReader().readLine()
+            } finally {
+                watchdog.cancel()
+            }
             if (result == null) buildJsonObject { put("code", 1); put("stage", "process") }
             else CoreJson.decodeFromString<JsonObject>(result)
         }

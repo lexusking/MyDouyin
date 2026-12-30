@@ -15,9 +15,13 @@ val keystore = Properties().apply {
 // -Papi22=true (scripts/build-android-tv.sh --api22) builds the Android 5.1 package
 // (#144): its own application id, build directory and Go core, and the last
 // AndroidX/Media3/Coil releases that still support API 22. The default build is unchanged.
+val api21 = providers.gradleProperty("api21").map(String::toBoolean).getOrElse(false)
 val api22 = providers.gradleProperty("api22").map(String::toBoolean).getOrElse(false)
-if (api22) {
-    layout.buildDirectory.set(layout.projectDirectory.dir("build/api22"))
+require(!(api21 && api22)) { "api21 and api22 are mutually exclusive" }
+val legacy = api21 || api22
+val compatibilityApi = if (api21) 21 else 22
+if (legacy) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/api$compatibilityApi"))
 }
 
 android {
@@ -29,8 +33,9 @@ android {
 
     defaultConfig {
         applicationId = "dev.margbug.mydouyin.tv"
-        minSdk = if (api22) 22 else 23
-        if (api22) applicationIdSuffix = ".legacy"
+        minSdk = if (legacy) compatibilityApi else 23
+        if (api21) applicationIdSuffix = ".api21"
+        else if (api22) applicationIdSuffix = ".legacy"
         targetSdk = 35
         // The mobile track's version (mobile-version.txt, or -PmobileVersion from release scripts),
         // independent of desktop mygo.json: 0.4.0 is versionCode 400 (major*10000 + minor*100 + patch).
@@ -41,7 +46,7 @@ android {
             ?: error("invalid version in mobile-version.txt: $mobileVersionText")
         val (major, minor, patch) = mobile.destructured
         versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
-        versionName = "$major.$minor.$patch-tv" + if (api22) "-api22" else ""
+        versionName = "$major.$minor.$patch-tv" + if (legacy) "-api$compatibilityApi" else ""
     }
 
     splits {
@@ -75,6 +80,8 @@ android {
     }
 
     compileOptions {
+        // Backport java.time and Java collection defaults to Android 5.x.
+        isCoreLibraryDesugaringEnabled = api21
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -84,9 +91,9 @@ android {
         buildConfig = true
     }
 
-    if (api22) {
+    if (legacy) {
         sourceSets.named("main") {
-            jniLibs.setSrcDirs(listOf("build/api22-jni"))
+            jniLibs.setSrcDirs(listOf("build/api$compatibilityApi-jni"))
         }
     }
 
@@ -127,14 +134,15 @@ android {
 }
 
 dependencies {
-    val composeBom = if (api22) "2025.11.00" else "2026.09.00"
-    val tvMaterial = if (api22) "1.0.1" else "1.1.0"
-    val activity = if (api22) "1.11.0" else "1.13.0"
-    val lifecycle = if (api22) "2.9.4" else "2.10.0"
-    val media3 = if (api22) "1.8.0" else "1.11.1"
-    val coil = if (api22) "3.4.0" else "3.6.3"
+    if (api21) coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    val composeBom = if (legacy) "2025.11.00" else "2026.09.00"
+    val tvMaterial = if (legacy) "1.0.1" else "1.1.0"
+    val activity = if (legacy) "1.11.0" else "1.13.0"
+    val lifecycle = if (legacy) "2.9.4" else "2.10.0"
+    val media3 = if (legacy) "1.8.0" else "1.11.1"
+    val coil = if (legacy) "3.4.0" else "3.6.3"
     // CameraX 1.5+ needs API 23 (1.7 needs 24); 1.4.2 is the last line for API 21/22.
-    val camerax = if (api22) "1.4.2" else "1.6.2"
+    val camerax = if (legacy) "1.4.2" else "1.6.2"
 
     implementation(platform("androidx.compose:compose-bom:$composeBom"))
     implementation("androidx.compose.ui:ui")
